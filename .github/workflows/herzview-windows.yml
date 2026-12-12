@@ -64,17 +64,30 @@ jobs:
 
       - name: Install flutter
         id: flutter
-        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        uses: subosito/flutter-action@v2
         with:
           channel: "stable"
           flutter-version: ${{ env.FLUTTER_VERSION }}
-          architecture: x64
           cache: true
 
       - name: Replace engine with rustdesk custom flutter engine
         run: |
+          $flutterCmd = Get-Command flutter -ErrorAction SilentlyContinue
+          if ($flutterCmd) {
+            $flutterRoot = Split-Path -Parent (Split-Path -Parent $flutterCmd.Source)
+          } elseif ($env:FLUTTER_ROOT) {
+            $flutterRoot = $env:FLUTTER_ROOT
+          } elseif ("${{ steps.flutter.outputs['CACHE-PATH'] }}") {
+            $flutterRoot = "${{ steps.flutter.outputs['CACHE-PATH'] }}"
+          } else {
+            $flutterRoot = (Get-ChildItem "C:\hostedtoolcache\windows\flutter" -Directory | Select-Object -First 1).FullName
+          }
+          $flutterBin = Join-Path $flutterRoot "bin"
+          if (-not ($env:PATH -split ';' | Where-Object { $_ -eq $flutterBin })) {
+            $env:PATH = "$flutterBin;$env:PATH"
+            "$flutterBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
           flutter precache --windows
-          $flutterRoot = Split-Path -Parent (Split-Path -Parent (Get-Command flutter).Source)
           $engineTarget = Join-Path $flutterRoot "bin\cache\artifacts\engine\windows-x64-release"
           New-Item -ItemType Directory -Force -Path $engineTarget | Out-Null
           Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
