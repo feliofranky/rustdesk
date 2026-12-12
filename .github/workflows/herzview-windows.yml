@@ -69,14 +69,17 @@ jobs:
           channel: "stable"
           flutter-version: ${{ env.FLUTTER_VERSION }}
           architecture: x64
+          cache: true
 
       - name: Replace engine with rustdesk custom flutter engine
         run: |
           flutter precache --windows
+          $flutterRoot = Split-Path -Parent (Split-Path -Parent (Get-Command flutter).Source)
+          $engineTarget = Join-Path $flutterRoot "bin\cache\artifacts\engine\windows-x64-release"
+          New-Item -ItemType Directory -Force -Path $engineTarget | Out-Null
           Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
-          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
-          $engineTarget = "${{ steps.flutter.outputs['CACHE-PATH'] }}\bin\cache\artifacts\engine\windows-x64-release"
-          mv -Force windows-x64-release/* "$engineTarget/"
+          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release -Force
+          Copy-Item -Force -Recurse -Path "windows-x64-release\*" -Destination $engineTarget
 
       - name: Patch flutter
         shell: bash
@@ -138,8 +141,8 @@ jobs:
 
       - name: Package Portable ZIP
         run: |
-          mkdir -p ./output-windows
-          Compress-Archive -Path ./rustdesk/* -DestinationPath ./output-windows/HerzView-Windows-x86_64-Portable.zip
+          New-Item -ItemType Directory -Force -Path ./output-windows | Out-Null
+          Compress-Archive -Path ./rustdesk/* -DestinationPath ./output-windows/HerzView-Windows-x86_64-Portable.zip -Force
 
       - name: Build self-extracted Portable EXE
         shell: bash
