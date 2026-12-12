@@ -64,30 +64,46 @@ jobs:
 
       - name: Install flutter
         id: flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
         with:
           channel: "stable"
           flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
           cache: true
 
       - name: Replace engine with rustdesk custom flutter engine
         run: |
+          $flutterRoot = $null
           $flutterCmd = Get-Command flutter -ErrorAction SilentlyContinue
           if ($flutterCmd) {
             $flutterRoot = Split-Path -Parent (Split-Path -Parent $flutterCmd.Source)
-          } elseif ($env:FLUTTER_ROOT) {
+          }
+          if (-not $flutterRoot -and $env:FLUTTER_ROOT -and (Test-Path "$env:FLUTTER_ROOT\bin\flutter.bat")) {
             $flutterRoot = $env:FLUTTER_ROOT
-          } elseif ("${{ steps.flutter.outputs['CACHE-PATH'] }}") {
+          }
+          if (-not $flutterRoot -and "${{ steps.flutter.outputs['CACHE-PATH'] }}" -and (Test-Path "${{ steps.flutter.outputs['CACHE-PATH'] }}\bin\flutter.bat")) {
             $flutterRoot = "${{ steps.flutter.outputs['CACHE-PATH'] }}"
-          } else {
-            $flutterRoot = (Get-ChildItem "C:\hostedtoolcache\windows\flutter" -Directory | Select-Object -First 1).FullName
           }
+          if (-not $flutterRoot) {
+            $found = Get-ChildItem -Path "C:\hostedtoolcache\windows\flutter", "D:\a\_temp" -Filter "flutter.bat" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) {
+              $flutterRoot = Split-Path -Parent $found.DirectoryName
+            }
+          }
+          if (-not $flutterRoot) {
+            Write-Host "Flutter SDK not found after flutter-action; downloading 3.24.5 directly..."
+            Invoke-WebRequest -Uri "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_${{ env.FLUTTER_VERSION }}-stable.zip" -OutFile "flutter.zip"
+            7z x -y -o"C:\flutter-sdk" "flutter.zip" | Out-Null
+            $flutterRoot = "C:\flutter-sdk\flutter"
+          }
+          Write-Host "Resolved FLUTTER_ROOT=$flutterRoot"
           $flutterBin = Join-Path $flutterRoot "bin"
-          if (-not ($env:PATH -split ';' | Where-Object { $_ -eq $flutterBin })) {
-            $env:PATH = "$flutterBin;$env:PATH"
-            "$flutterBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          }
-          flutter precache --windows
+          $env:PATH = "$flutterBin;$env:PATH"
+          $env:FLUTTER_ROOT = $flutterRoot
+          "$flutterBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "FLUTTER_ROOT=$flutterRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          & "$flutterBin\flutter.bat" precache --windows
           $engineTarget = Join-Path $flutterRoot "bin\cache\artifacts\engine\windows-x64-release"
           New-Item -ItemType Directory -Force -Path $engineTarget | Out-Null
           Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
@@ -97,8 +113,9 @@ jobs:
       - name: Patch flutter
         shell: bash
         run: |
-          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff $(dirname $(dirname $(which flutter)))
-          cd $(dirname $(dirname $(which flutter)))
+          FLUTTER_DIR=$(cygpath -u "$FLUTTER_ROOT")
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff "$FLUTTER_DIR/"
+          cd "$FLUTTER_DIR"
           git apply flutter_3.24.4_dropdown_menu_enableFilter.diff || true
 
       - name: Install Rust toolchain
