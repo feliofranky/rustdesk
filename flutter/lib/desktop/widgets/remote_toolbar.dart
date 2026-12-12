@@ -511,11 +511,10 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     }
     final dragEpoch = _dragEpoch;
 
-    // Use the canonical helper so the option's documented default semantics
-    // apply (allow-* prefix => default false). Keeping it raw-string would
-    // diverge from how _OptionCheckBox displays the same key.
+    // HerzView Desktop: enable multi-edge toolbar docking by default unless
+    // explicitly disabled ('N') so users can freely drag the mini bar.
     final multiEdgeEnabled =
-        mainGetLocalBoolOptionSync(kOptionAllowMultiEdgeToolbarDock);
+        bind.mainGetLocalOption(key: kOptionAllowMultiEdgeToolbarDock) != 'N';
     final cached = _cachedToolbarDockingOptions(widget.ffi.sessionId);
     if (cached == null && pi.isSet.isFalse) {
       return;
@@ -629,7 +628,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
 
     final cached = _cachedToolbarDockingOptions(widget.ffi.sessionId);
     final multiEdgeEnabled =
-        mainGetLocalBoolOptionSync(kOptionAllowMultiEdgeToolbarDock);
+        bind.mainGetLocalOption(key: kOptionAllowMultiEdgeToolbarDock) != 'N';
     final shouldResetToTop =
         cached != null && cached.multiEdgeEnabled && !multiEdgeEnabled;
     if (cached != null && !shouldResetToTop) {
@@ -1071,7 +1070,7 @@ class _MonitorMenu extends StatelessWidget {
   }) : super(key: key);
 
   bool get showMonitorsToolbar =>
-      bind.mainGetUserDefaultOption(key: kKeyShowMonitorsToolbar) == 'Y';
+      bind.mainGetUserDefaultOption(key: kKeyShowMonitorsToolbar) != 'N';
 
   bool get supportIndividualWindows =>
       !isWeb && ffi.ffiModel.pi.isSupportMultiDisplay;
@@ -1107,7 +1106,10 @@ class _MonitorMenu extends StatelessWidget {
   }
 
   Widget buildMultiMonitorMenu(BuildContext context) {
-    return Row(children: buildMonitorList(context, true));
+    return Obx(() {
+      final _ = ffi.ffiModel.pi.displaysCount.value;
+      return Row(children: buildMonitorList(context, true));
+    });
   }
 
   Widget buildMonitorSubmenuWidget(BuildContext context) {
@@ -3587,7 +3589,11 @@ class _DraggableShowHideState extends State<_DraggableShowHide> {
       children: [
         _buildDraggable(context),
         Obx(() => collapse.isTrue
-            ? _MinimizedMonitorSwitchButton(id: widget.id, ffi: widget.ffi)
+            ? _HerzMinimizedMonitorButtons(
+                id: widget.id,
+                ffi: widget.ffi,
+                isHorizontal: widget.isHorizontal,
+              )
             : const Offstage()),
         Obx(() => buttonWrapper(
               () {
@@ -3750,71 +3756,98 @@ class EdgeThicknessControl extends StatelessWidget {
   }
 }
 
-class _MinimizedMonitorSwitchButton extends StatelessWidget {
+class _HerzMinimizedMonitorButtons extends StatelessWidget {
   final String id;
   final FFI ffi;
+  final bool isHorizontal;
 
-  const _MinimizedMonitorSwitchButton({
+  const _HerzMinimizedMonitorButtons({
     Key? key,
     required this.id,
     required this.ffi,
+    required this.isHorizontal,
   }) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
-    const double iconSize = 20;
-    final cycle = _MonitorCycle(id, ffi);
+    const activeBg = Color(0xFF2563EB);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final standbyBg = isDark ? const Color(0xFF1E293B) : Colors.grey.shade300;
+    final standbyText =
+        isDark ? const Color(0xFF94A3B8) : Colors.grey.shade800;
 
     return Obx(() {
-      final label = cycle.label;
-      if (!mainGetLocalBoolOptionSync(kOptionAllowMonitorSwitchMainToolbar) ||
-          !mainGetLocalBoolOptionSync(kOptionAllowMonitorSwitchMinToolbar)) {
+      final pi = ffi.ffiModel.pi;
+      final count = pi.displaysCount.value;
+      if (count < 2 || pi.displays.length < 2) {
         return const Offstage();
       }
-      if (cycle.total < 2) return const Offstage();
       final privacyModeState = PrivacyModeState.find(id);
       if (privacyModeState.isNotEmpty &&
-          !allowDisplaySwitchInPrivacyMode(
-              ffi.ffiModel.pi, privacyModeState.value)) {
+          !allowDisplaySwitchInPrivacyMode(pi, privacyModeState.value)) {
         return const Offstage();
       }
 
-      return Tooltip(
-        message: cycle.tooltip,
-        child: TextButton(
-          onPressed: cycle.next,
-          style: ButtonStyle(
-            minimumSize: MaterialStateProperty.all(const Size(0, 0)),
-            padding: MaterialStateProperty.all(EdgeInsets.zero),
-            backgroundColor: MaterialStateProperty.resolveWith((states) {
-              if (states.contains(MaterialState.hovered)) {
-                return _ToolbarTheme.blueColor.withOpacity(0.15);
-              }
-              return null;
-            }),
-          ),
-          child: Stack(
-            alignment: const Alignment(0, -0.125),
-            children: [
-              SvgPicture.asset(
-                'assets/display_switcher.svg',
-                colorFilter:
-                    ColorFilter.mode(_ToolbarTheme.blueColor, BlendMode.srcIn),
-                width: iconSize,
-                height: iconSize,
-              ),
-              Text(
-                label,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 9,
-                  height: 1,
-                  fontWeight: FontWeight.bold,
+      int curDisplay = pi.currentDisplay;
+      try {
+        curDisplay = CurrentDisplayState.find(id).value;
+      } catch (_) {}
+
+      return Flex(
+        direction: isHorizontal ? Axis.horizontal : Axis.vertical,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (int i = 0; i < pi.displays.length; i++)
+            Padding(
+              padding: isHorizontal
+                  ? const EdgeInsets.symmetric(horizontal: 1.5)
+                  : const EdgeInsets.symmetric(vertical: 1.5),
+              child: Tooltip(
+                message:
+                    '${translate('Switch display')} (${i + 1}/${pi.displays.length})',
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(3),
+                    hoverColor: activeBg.withOpacity(0.28),
+                    splashColor: activeBg.withOpacity(0.35),
+                    onTap: () {
+                      if (curDisplay != i) {
+                        // Always switch inside the same tab/window so multi-monitor
+                        // remotes stay docked on the user's designated monitor.
+                        openMonitorInTheSameTab(i, ffi, pi,
+                            updateCursorPos: false);
+                      }
+                    },
+                    child: Container(
+                      constraints: isHorizontal
+                          ? const BoxConstraints(minWidth: 20, minHeight: 16)
+                          : const BoxConstraints(minWidth: 16, minHeight: 20),
+                      height: isHorizontal ? 16 : null,
+                      width: isHorizontal ? null : 16,
+                      padding: isHorizontal
+                          ? const EdgeInsets.symmetric(horizontal: 3)
+                          : const EdgeInsets.symmetric(vertical: 2),
+                      decoration: BoxDecoration(
+                        color: curDisplay == i ? activeBg : standbyBg,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        '${i + 1}',
+                        style: TextStyle(
+                          color: curDisplay == i ? Colors.white : standbyText,
+                          fontSize: 11,
+                          height: 1,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ],
-          ),
-        ),
+            ),
+        ],
       );
     });
   }
